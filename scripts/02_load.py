@@ -36,6 +36,16 @@ CONVERSIONS = {
 }
 SQL_TYPES = {"date": "TEXT", "int": "INTEGER", "real": "REAL"}
 
+# (index name, table, column). Not UNIQUE: duplicates are checked in SQL afterwards.
+INDEXES = [
+    ("idx_submission_accession", "SUBMISSION", "ACCESSION_NUMBER"),
+    ("idx_registrant_accession", "REGISTRANT", "ACCESSION_NUMBER"),
+    ("idx_fund_accession", "FUND_REPORTED_INFO", "ACCESSION_NUMBER"),
+    ("idx_fund_fund_id", "FUND_REPORTED_INFO", "FUND_ID"),
+    ("idx_fund_series_id", "FUND_REPORTED_INFO", "SERIES_ID"),
+    ("idx_custodian_fund_id", "CUSTODIAN", "FUND_ID"),
+]
+
 
 def convert(values, kind, label):
     """Convert one column and stop if any filled-in value fails to parse."""
@@ -104,6 +114,13 @@ def main():
             counts.append(f"{table} {len(df):,}")
         con.commit()
         print(f"  {quarter}: " + ", ".join(counts))
+
+    print("\nCreating indexes...")
+    for name, table, column in INDEXES:
+        con.execute(f"CREATE INDEX {name} ON {table} ({column})")
+        print(f"  {name} on {table}({column})")
+    con.execute("ANALYZE")  # store table statistics so SQLite can plan queries well
+    con.commit()
 
     print("\nTotal rows:")
     for table in TABLES:
