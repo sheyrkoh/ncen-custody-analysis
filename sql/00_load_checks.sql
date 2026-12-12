@@ -1,0 +1,78 @@
+-- 1.  Check duplicate keys across quarters
+SELECT COUNT(DISTINCT s.ACCESSION_NUMBER), COUNT(*) FROM SUBMISSION s 
+LEFT JOIN REGISTRANT r on s.ACCESSION_NUMBER = r.ACCESSION_NUMBER;
+
+SELECT COUNT(*) FROM SUBMISSION s 
+INNER JOIN REGISTRANT r ON r.ACCESSION_NUMBER = s.ACCESSION_NUMBER;
+
+SELECT COUNT(*), COUNT(DISTINCT FUND_ID) FROM FUND_REPORTED_INFO;
+
+-- 2. Nulls in key columns
+SELECT SUM(ACCESSION_NUMBER IS NULL) AS acc_null, SUM(CIK IS NULL) AS CIK_null, SUM(SUBMISSION_TYPE IS NULL) AS sub_type_null, SUM(FILING_DATE IS NULL) AS file_date_null, SUM(REPORT_ENDING_PERIOD IS NULL) AS end_period_null
+FROM SUBMISSION;
+
+SELECT
+    COUNT(*)                        AS n_rows,
+    SUM(FUND_ID IS NULL)            AS null_fund_id,
+    SUM(ACCESSION_NUMBER IS NULL)   AS null_accession,
+    SUM(SERIES_ID IS NULL)          AS null_series_id
+FROM FUND_REPORTED_INFO;
+
+SELECT
+    COUNT(*)              AS n_rows,
+    SUM(FUND_ID IS NULL)  AS null_fund_id
+FROM CUSTODIAN;
+
+-- 2b. If SERIES_ID has nulls: which kind of fund company are they from?
+SELECT
+    r.INVESTMENT_COMPANY_TYPE,
+    COUNT(*)                  AS funds,
+    SUM(f.SERIES_ID IS NULL)  AS null_series_id
+FROM FUND_REPORTED_INFO f
+JOIN REGISTRANT r ON r.ACCESSION_NUMBER = f.ACCESSION_NUMBER
+GROUP BY r.INVESTMENT_COMPANY_TYPE
+ORDER BY funds DESC;
+
+-- 2c. Filings with more than one fund row lacking a series ID (want 0)
+SELECT COUNT(*) AS filings_with_several
+FROM (
+    SELECT ACCESSION_NUMBER
+    FROM FUND_REPORTED_INFO
+    WHERE SERIES_ID IS NULL
+    GROUP BY ACCESSION_NUMBER
+    HAVING COUNT(*) > 1
+);
+
+-- 2d. The five N-1A rows with no series ID
+SELECT f.QUARTER, r.REGISTRANT_NAME, f.FUND_NAME, f.FUND_ID, s.SUBMISSION_TYPE
+FROM FUND_REPORTED_INFO f
+JOIN REGISTRANT r ON r.ACCESSION_NUMBER = f.ACCESSION_NUMBER
+JOIN SUBMISSION s ON s.ACCESSION_NUMBER = f.ACCESSION_NUMBER
+WHERE f.SERIES_ID IS NULL AND r.INVESTMENT_COMPANY_TYPE = 'N-1A';
+
+-- 3. Date ranges
+SELECT
+    MIN(FILING_DATE), MAX(FILING_DATE),
+    MIN(REPORT_ENDING_PERIOD), MAX(REPORT_ENDING_PERIOD)
+FROM SUBMISSION;
+
+-- 3b. Filings by year of report period end
+SELECT
+    SUBSTR(REPORT_ENDING_PERIOD, 1, 4)  AS report_year,
+    COUNT(*)                            AS filings
+FROM SUBMISSION
+GROUP BY report_year
+ORDER BY report_year;
+
+-- 4. Orphans
+-- Fund rows with no matching filing
+SELECT COUNT(*) AS orphan_funds
+FROM FUND_REPORTED_INFO f
+LEFT JOIN SUBMISSION s ON s.ACCESSION_NUMBER = f.ACCESSION_NUMBER
+WHERE s.ACCESSION_NUMBER IS NULL;
+
+-- Custodian rows with no matching fund
+SELECT COUNT(*) AS orphan_custodians
+FROM CUSTODIAN c
+LEFT JOIN FUND_REPORTED_INFO f ON f.FUND_ID = c.FUND_ID
+WHERE f.FUND_ID IS NULL;
