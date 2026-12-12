@@ -4,8 +4,11 @@ Source: SEC Form N-CEN data sets, one zip per quarter, published at
 https://www.sec.gov/data-research/sec-markets-data/form-n-cen-data-sets.
 Full column definitions are in the SEC readme (`ncen_readme.htm` in each zip).
 
-Everything below was checked on the 2025 Q1 file (filings submitted
-January to March 2025). Numbers in brackets are from that quarter.
+Column notes below were first checked on the 2025 Q1 file (filings submitted
+January to March 2025); numbers in brackets are from that quarter unless they
+say otherwise. The keys, links, coverage and loading notes were rechecked on
+all 33 quarters (2018 Q3 to 2026 Q3) in Phase 3. The queries are in
+`sql/00_load_checks.sql`.
 
 ## How the tables link
 
@@ -18,8 +21,41 @@ SUBMISSION  --ACCESSION_NUMBER--  FUND_REPORTED_INFO (one to many)
 FUND_REPORTED_INFO  --FUND_ID--   CUSTODIAN          (one to many)
 ```
 
-In 2025 Q1 every fund links to a filing and every custodian row links to a
-fund, with no orphans either way.
+Across all 33 quarters: SUBMISSION and REGISTRANT match exactly one to one
+(29,028 filings), ACCESSION_NUMBER and FUND_ID are unique, no filing appears in
+more than one quarter's file, and there are no orphans (every fund row has a
+filing, every custodian row has a fund).
+
+## The loaded database (`data/ncen.db`)
+
+Built by `scripts/02_load.py`, which drops and reloads the four tables on every
+run (about 40 seconds).
+
+| Table | Rows (all quarters) |
+|---|---|
+| SUBMISSION | 29,028 |
+| REGISTRANT | 29,028 |
+| FUND_REPORTED_INFO | 118,097 |
+| CUSTODIAN | 1,598,109 |
+
+- Same table and column names as the SEC files, plus a `QUARTER` column
+  (e.g. `2025q1`) for the file each row came from. Every quarter has the same
+  columns in the same order.
+- Every column is TEXT except these, which are converted on load (the script
+  stops if any value fails to convert):
+
+| Table | Column | Stored as |
+|---|---|---|
+| SUBMISSION | FILING_DATE, REPORT_ENDING_PERIOD, DATE_SIGNED | ISO date text, e.g. `2025-02-14` |
+| REGISTRANT | TOTAL_SERIES | INTEGER |
+| FUND_REPORTED_INFO | MONTHLY_AVG_NET_ASSETS, DAILY_AVG_NET_ASSETS | REAL |
+
+- IDs such as CIK stay text, so leading zeros are kept.
+- Indexes: ACCESSION_NUMBER in SUBMISSION, REGISTRANT and FUND_REPORTED_INFO;
+  FUND_ID in FUND_REPORTED_INFO and CUSTODIAN; SERIES_ID in FUND_REPORTED_INFO.
+  Not unique.
+- Only the four tables we use are kept extracted in `data/raw/<quarter>/`. The
+  zips in `data/raw/zips/` hold every other table if we need one later.
 
 ## SUBMISSION
 
@@ -31,8 +67,11 @@ fund, with no orphans either way.
 | ACCESSION_NUMBER | EDGAR's ID for the filing, e.g. `0001752724-25-022790` | The first part identifies who submitted it (often a filing agent), not the fund |
 | SUBMISSION_TYPE | N-CEN (original) or N-CEN/A (amendment) | 1,876 N-CEN, 80 N-CEN/A |
 | CIK | The fund company's SEC ID | Text with leading zeros, keep as text |
-| FILING_DATE | Date the filing was submitted | Text like `14-FEB-2025`, sorts wrongly until converted to `YYYY-MM-DD` |
-| REPORT_ENDING_PERIOD | End of the fund company's financial year that the filing covers | Same text format. Defines the "report year" |
+| FILING_DATE | Date the filing was submitted | `14-FEB-2025` in the file, `2025-02-14` in ncen.db. All quarters: 2018-09-07 to 2026-09-29 |
+| REPORT_ENDING_PERIOD | End of the fund company's financial year that the filing covers | Defines the "report year". All quarters: 2018-02-28 to 2026-08-24 |
+
+No nulls in ACCESSION_NUMBER, CIK, SUBMISSION_TYPE, FILING_DATE or
+REPORT_ENDING_PERIOD in any quarter.
 
 ## REGISTRANT
 
@@ -44,7 +83,7 @@ that can hold many funds).
 |---|---|---|
 | REGISTRANT_NAME | Name of the fund company | e.g. BNY Mellon Strategic Funds, Inc. |
 | CIK | Fund company's SEC ID | Same as in SUBMISSION |
-| INVESTMENT_COMPANY_TYPE | The SEC form the company registers on | See below |
+| INVESTMENT_COMPANY_TYPE | The SEC form the company registers on | See below. Can be wrong |
 | TOTAL_SERIES | Number of funds (series) the company reports | |
 | IS_LAST_FILING | Y if this is the company's final N-CEN | Y/N |
 
@@ -62,14 +101,29 @@ INVESTMENT_COMPANY_TYPE values:
 Our market is N-1A, N-2 and N-3. N-4, N-6 and S-6 filings have no fund rows,
 and the insurance accounts mostly invest in funds that file their own N-CEN.
 
-Of the 23 N-1A filings with no funds, 15 are wind-downs or empty shells
-(0 series). 8 report series but have no fund rows (e.g. ETF Series Solutions,
-53 series). Still unexplained: recheck across quarters.
+**INVESTMENT_COMPANY_TYPE can be wrong.** Barings Global Short Duration High
+Yield Fund, a listed closed-end fund, filed as N-1A in 2023, 2024 and 2025.
+Don't rely on this column alone to split funds by type.
+
+**Some filings list series but have no fund rows.** Across all years, N-1A,
+N-2 and N-3 filings with TOTAL_SERIES above 0 and no fund rows (filings /
+series reported, by report year):
+
+| 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 |
+|---|---|---|---|---|---|---|---|
+| 14 / 55 | 44 / 179 | 32 / 339 | 19 / 109 | 24 / 127 | 14 / 127 | 24 / 469 | 15 / 166 |
+
+Only 3 of these are covered by another filing from the same company for the
+same period, so the funds are genuinely missing from those years (0.5 to
+3.6% of funds by count, highest in 2024; assets unknown because there are no fund rows).
+Cause unknown. Example: ETF Series Solutions, 53 series, in 2025 Q1. Treat as
+a limitation.
 
 ## FUND_REPORTED_INFO
 
 **One row is:** one fund (series) in one filing.
-**Key:** FUND_ID (unique, 6,881 rows from 1,237 filings).
+**Key:** FUND_ID (unique, 6,881 rows from 1,237 filings; 118,097 across all
+quarters).
 
 The same fund appears more than once if its filing was amended. Example:
 BNY Mellon Global Stock Fund (series S000015656) appears in an N-CEN filed
@@ -77,9 +131,9 @@ BNY Mellon Global Stock Fund (series S000015656) appears in an N-CEN filed
 
 | Column | Meaning | Notes |
 |---|---|---|
-| FUND_ID | ID for a fund within a filing | Made of accession number, CIK and series ID, joined with `_` |
+| FUND_ID | ID for a fund within a filing | Accession number, CIK and series ID joined with `_`. For funds with no series ID it's just `accession_CIK` |
 | ACCESSION_NUMBER | The filing the row came from | Joins to SUBMISSION and REGISTRANT |
-| SERIES_ID | The fund's permanent SEC ID, e.g. `S000015656` | Stays the same across years and filings, so it's the ID for tracking a fund over time |
+| SERIES_ID | The fund's permanent SEC ID, e.g. `S000015656` | Stays the same across years and filings. **Empty for standalone funds**, see below |
 | FUND_NAME | Fund name | Name searches catch unrelated funds, e.g. "BNY" also matches Nationwide funds that BNY sub-advises |
 | MONTHLY_AVG_NET_ASSETS | Average net assets over the year, for most funds | Missing for 129 funds (mostly money market funds) |
 | DAILY_AVG_NET_ASSETS | Average net assets, for money market funds | Most other funds leave it empty, 1,027 put 0 |
@@ -93,22 +147,29 @@ BNY Mellon Global Stock Fund (series S000015656) appears in an N-CEN filed
 | IS_TARGET_DATE | Target date fund | |
 | IS_UNDERLYING_FUND | Underlying fund of a variable annuity or life insurance product | |
 | IS_FUND_TYPE_NA | None of the fund types apply | |
-| HAS_CUSTODIAN_HIRED_FIRED_MI | Whether the fund hired or fired a custodian during the year | **To check in the readme:** what MI and CE mean. Probably the management company section and the closed-end fund section of the form |
-| HAS_CUSTODIAN_HIRED_FIRED_CE | As above | As above |
+| HAS_CUSTODIAN_HIRED_FIRED_MI | Whether the fund hired or fired a custodian during the year | Y/N, filled for every form including closed-end (only 181 N-2 rows blank). 'Y' for about 17% of fund rows each year, far more than main custodian switches, so it probably counts sub-custodian changes too. **To check in the readme:** exact wording, and what MI means |
+| HAS_CUSTODIAN_HIRED_FIRED_CE | As above | **Empty in every row of every quarter.** Ignore it |
+
+**SERIES_ID is empty for standalone funds** (6,149 rows across all quarters):
+6,144 of 6,151 closed-end (N-2) fund rows, and 5 N-1A rows (two 2018
+Oppenheimer funds and the Barings fund above). No filing has more than one
+fund row without a series ID, so "series ID, otherwise the registrant's CIK"
+identifies every fund uniquely.
 
 **The fund type flags are 'Y' or empty, never 'N'.** `= 'N'` and `<> 'Y'` both
 return nothing. Use `IS NULL` or `COALESCE(flag, 'N')`.
 
 Net assets in 2025 Q1 by form: N-1A $17.6tn monthly plus $3.0tn daily,
 N-2 $0.20tn, N-3 $0.26tn monthly plus $0.01tn daily. No fund has a positive
-value in both asset columns.
+value in both asset columns. Total for report year 2024 (originals only,
+asset rule below): $38.7tn, including the double counting above.
 
 ## CUSTODIAN
 
 **One row is:** one custodian listed by one fund in one filing. Most rows are
 foreign sub-custodians, one per country the fund invests in.
 **Key:** none. Joins to FUND_REPORTED_INFO on FUND_ID. 86,839 rows, about
-12.6 per fund.
+12.6 per fund (1,598,109 across all quarters, FUND_ID never empty).
 
 | Column | Meaning | Notes |
 |---|---|---|
@@ -139,6 +200,43 @@ does not). Counts are rows marked not a sub-custodian (N) and sub-custodian (Y).
 | Other | 17 | 24 | Unclear, small |
 | Member national securities exchange, rule 17f-1 | 3 | 0 | No, tiny |
 
+## Coverage by report year
+
+All quarters, counting fund rows from N-1A, N-2 and N-3 filings. Distinct
+funds use "series ID, otherwise CIK".
+
+| Report year | Fund rows | Originals | Amendments | Distinct funds | Fund companies |
+|---|---|---|---|---|---|
+| 2018 | 14,568 | 10,085 | 4,483 | 10,098 | 1,772 |
+| 2019 | 14,989 | 12,836 | 2,153 | 12,794 | 2,135 |
+| 2020 | 13,821 | 12,500 | 1,321 | 12,454 | 2,081 |
+| 2021 | 13,672 | 12,620 | 1,052 | 12,604 | 2,072 |
+| 2022 | 14,203 | 12,932 | 1,271 | 12,882 | 2,056 |
+| 2023 | 14,422 | 12,923 | 1,499 | 12,902 | 2,041 |
+| 2024 | 14,544 | 13,068 | 1,476 | 13,037 | 2,036 |
+| 2025 | 13,656 | 12,797 | 859 | 12,834 | 1,999 |
+| 2026 | 4,222 | 4,086 | 136 | 4,137 | 742 |
+
+- **2018 is partial.** About 21% fewer funds than 2019, probably because funds
+  with year ends from January to May 2018 weren't yet required to file. The
+  missing funds aren't random (fund families share year ends), so 2018 isn't
+  comparable with later years.
+- **2026 is incomplete.** Only year ends up to August 2026 have been filed.
+- **2025 is missing some filings.** Fund companies that filed in 2023 and
+  2024, never said "last filing", and have nothing for 2025: 61, against 14 to
+  33 in 2020 to 2024. This fits the SEC's note that filings in N-CEN schema
+  version 3.1 aren't included yet (still on the SEC page, reviewed
+  30 Sept 2026). The missing companies held about $0.8tn in 2024 (over 2% of
+  assets), led by four Capital Group American Funds (Growth Fund of America,
+  New Perspective, Income Fund of America, SmallCap World: $577bn). These file
+  every year in Q4 and are absent from 2025 Q4. By 2024 main custodian the
+  gap is roughly State Street $424bn, JPMorgan $252bn, U.S. Bank $68bn, BNY
+  $61bn, BBH $19bn, so it biases 2025 asset share against State Street and
+  JPMorgan and fund-count share against U.S. Bank.
+- **Distinct funds exceed originals in 2018 and 2025**, so some funds appear
+  only in an amendment for those years. In other years some funds have two
+  originals in one report year (probably a change of year end).
+
 ## Quirks to handle in cleaning
 
 - **Missing values come in two forms:** empty fields, and placeholder text
@@ -150,7 +248,6 @@ does not). Counts are rows marked not a sub-custodian (N) and sub-custodian (Y).
   example checked, identical fund and custodian data). An amendment can be
   filed in a later quarter than the original, so remove duplicates across all
   quarters, not one at a time.
-- **Dates are text** like `14-FEB-2025`. Convert before sorting or comparing.
 - **Two asset columns.** Use monthly if positive, otherwise daily if positive,
   otherwise treat as no assets. `COALESCE(daily, monthly)` would go wrong,
   because zeros aren't NULL.
@@ -164,18 +261,30 @@ does not). Counts are rows marked not a sub-custodian (N) and sub-custodian (Y).
   below: 96 funds have none (about $11bn, around 0.05% of assets), 6,499 have
   one, 265 have two, 21 have three or more.
 - **Some fund families split custody between two banks**, e.g. T. Rowe Price
-  funds list JPMorgan and State Street (85 funds with that pair).
+  funds list JPMorgan and State Street (85 funds with that pair), and Capital
+  Group's four big funds above split two and two between State Street and
+  JPMorgan.
 - **LEIs can be wrong.** "US Bank" appears with LEI N1GZ7BBF3NP8GI976H15 as
   well as U.S. Bank's usual 6BYL5QZYBDK8S7L73M02. Check on GLEIF.
 - **Double counting:** funds of funds (about $1.1tn) and master-feeder funds
   (about $0.48tn), together roughly 9% of monthly assets.
-- **Filings missing from the data:** the SEC says filings made in N-CEN schema
-  3.1 (EDGAR 25.2) aren't included yet (still true on 2026-11-10). Recent
-  quarters may be incomplete.
+- **Closed-end funds have no series ID.** Use the CIK instead.
+- **Filings missing from the data:** schema 3.1 filings, about $0.8tn of 2025
+  assets (see coverage above), plus a few hundred funds a year in filings
+  with no fund rows.
 - **15 closed-end funds** have no custodians and no net assets.
 
 ## Candidate rules for Phase 4 (not final)
 
+- **Fund ID:** `COALESCE(SERIES_ID, CIK)`.
+- **Report year:** year of REPORT_ENDING_PERIOD. Analysis years 2019 to 2025;
+  2018 shown at most with a caveat, 2026 left out.
+- **One filing per fund per report year:** keep the latest by FILING_DATE.
+  Must also handle funds that appear only in an amendment, and funds with two
+  report periods in one year.
+- **2025 gap:** options are to end the trend at 2024, to show 2025 as
+  provisional, or to carry forward each missing fund's 2024 custodian and
+  assets, flagged as estimated, and show results with and without them.
 - **Main custodian:** `IS_SUB_CUSTODIAN = 'N'` and custody type Bank or Self.
   Still needed: a rule for funds with none (group as "no main custodian
   identified") and for funds with two or more (prefer real banks over
@@ -185,3 +294,5 @@ does not). Counts are rows marked not a sub-custodian (N) and sub-custodian (Y).
   by cleaned-up name where the LEI is `N/A`, then review what's left.
 - **Double counting:** keep funds of funds and feeders in the fund-count
   share, consider excluding them from the asset share.
+- **Switching cross-check:** use HAS_CUSTODIAN_HIRED_FIRED_MI only. It is a
+  weak check, since it probably includes sub-custodian changes.
