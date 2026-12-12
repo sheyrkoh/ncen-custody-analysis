@@ -229,3 +229,56 @@ FROM SUBMISSION s
 JOIN REGISTRANT r ON r.ACCESSION_NUMBER = s.ACCESSION_NUMBER
 WHERE s.CIK IN ('0000044201', '0000071516', '0000050013', '0000858744')
 ORDER BY r.REGISTRANT_NAME, s.REPORT_ENDING_PERIOD;
+
+-- 5d.
+-- The hired/fired columns
+SELECT
+    r.INVESTMENT_COMPANY_TYPE,
+    f.HAS_CUSTODIAN_HIRED_FIRED_MI  AS mi,
+    f.HAS_CUSTODIAN_HIRED_FIRED_CE  AS ce,
+    COUNT(*)                        AS fund_rows
+FROM FUND_REPORTED_INFO f
+JOIN REGISTRANT r ON r.ACCESSION_NUMBER = f.ACCESSION_NUMBER
+GROUP BY 1, 2, 3
+ORDER BY 1, 2, 3;
+
+-- Filings that list series but have no fund rows
+SELECT
+    SUBSTR(s.REPORT_ENDING_PERIOD, 1, 4)  AS report_year,
+    COUNT(*)                              AS filings,
+    SUM(r.TOTAL_SERIES)                   AS series_reported
+FROM SUBMISSION s
+JOIN REGISTRANT r ON r.ACCESSION_NUMBER = s.ACCESSION_NUMBER
+WHERE r.INVESTMENT_COMPANY_TYPE IN ('N-1A', 'N-2', 'N-3')
+  AND r.TOTAL_SERIES > 0
+  AND NOT EXISTS (
+      SELECT 1 FROM FUND_REPORTED_INFO f WHERE f.ACCESSION_NUMBER = s.ACCESSION_NUMBER
+  )
+GROUP BY report_year
+ORDER BY report_year;
+
+-- Filings that list series but have no funds
+WITH empty AS (
+    SELECT s.ACCESSION_NUMBER, s.CIK, s.REPORT_ENDING_PERIOD, r.REGISTRANT_NAME, r.TOTAL_SERIES
+    FROM SUBMISSION s
+    JOIN REGISTRANT r ON r.ACCESSION_NUMBER = s.ACCESSION_NUMBER
+    WHERE r.INVESTMENT_COMPANY_TYPE IN ('N-1A', 'N-2', 'N-3')
+      AND r.TOTAL_SERIES > 0
+      AND NOT EXISTS (
+          SELECT 1 FROM FUND_REPORTED_INFO f WHERE f.ACCESSION_NUMBER = s.ACCESSION_NUMBER
+      )
+)
+SELECT
+    SUBSTR(e.REPORT_ENDING_PERIOD, 1, 4)  AS report_year,
+    COUNT(*)                              AS filings,
+    SUM(e.TOTAL_SERIES)                   AS series_reported,
+    SUM(EXISTS (
+        SELECT 1
+        FROM SUBMISSION s2
+        JOIN FUND_REPORTED_INFO f2 ON f2.ACCESSION_NUMBER = s2.ACCESSION_NUMBER
+        WHERE s2.CIK = e.CIK
+          AND s2.REPORT_ENDING_PERIOD = e.REPORT_ENDING_PERIOD
+    ))                                    AS covered_by_other_filing
+FROM empty e
+GROUP BY report_year
+ORDER BY report_year;
