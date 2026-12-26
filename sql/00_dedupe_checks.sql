@@ -221,3 +221,17 @@ SELECT fund_key, report_year, REPORT_ENDING_PERIOD, FILING_DATE,
 FROM ranked
 WHERE fund_key IN ('S000081510', 'S000000378')
 ORDER BY fund_key, report_year, rn;
+
+-- 1. Total: should be 103,742
+SELECT COUNT(*) FROM clean_filings;
+
+-- 2. Funds per year: should match the "distinct funds" column from Phase 3
+--    (2019 12,794 / 2020 12,454 / ... / 2025 12,834)
+SELECT report_year,
+       COUNT(*)                                          AS funds,
+       SUM(net_assets IS NULL)                           AS no_assets,
+       ROUND(SUM(net_assets) / 1e12, 2)                  AS assets_tn,
+       SUM(SUBMISSION_TYPE = 'N-CEN/A')                  AS kept_amendments
+FROM clean_filings
+GROUP BY report_year
+ORDER BY report_year;
