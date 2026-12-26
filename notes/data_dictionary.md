@@ -7,8 +7,9 @@ Full column definitions are in the SEC readme (`ncen_readme.htm` in each zip).
 Column notes below were first checked on the 2025 Q1 file (filings submitted
 January to March 2025); numbers in brackets are from that quarter unless they
 say otherwise. The keys, links, coverage and loading notes were rechecked on
-all 33 quarters (2018 Q3 to 2026 Q3) in Phase 3. The queries are in
-`sql/00_load_checks.sql`.
+all 33 quarters (2018 Q3 to 2026 Q3) in Phase 3 (`sql/00_load_checks.sql`).
+The cleaned tables and the rules behind them are from Phase 4, near the end
+of this file.
 
 ## How the tables link
 
@@ -26,10 +27,20 @@ Across all 33 quarters: SUBMISSION and REGISTRANT match exactly one to one
 more than one quarter's file, and there are no orphans (every fund row has a
 filing, every custodian row has a fund).
 
+The cleaned tables (Phase 4) link like this:
+
+```
+clean_filings      --fund_key + report_year--  primary_custodians  (one to many, weights sum to 1)
+clean_filings      --FUND_ID--                 CUSTODIAN           (one to many)
+CUSTODIAN          --name + LEI--              custodian_map       (many to one)
+```
+
 ## The loaded database (`data/ncen.db`)
 
-Built by `scripts/02_load.py`, which drops and reloads the four tables on every
-run (about 40 seconds).
+Built by `scripts/02_load.py`, which drops and reloads the four raw tables on
+every run (about 40 seconds). The Phase 4 tables are then built by running
+`sql/01_clean_filings.sql`, `sql/02_custodian_map.sql` and
+`sql/03_primary_custodians.sql`, in that order.
 
 | Table | Rows (all quarters) |
 |---|---|
@@ -64,7 +75,7 @@ run (about 40 seconds).
 
 | Column | Meaning | Notes |
 |---|---|---|
-| ACCESSION_NUMBER | EDGAR's ID for the filing, e.g. `0001752724-25-022790` | The first part identifies who submitted it (often a filing agent), not the fund |
+| ACCESSION_NUMBER | EDGAR's ID for the filing, e.g. `0001752724-25-022790` | The first part identifies who submitted it (often a filing agent), not the fund. A fund can change filing agent, so accession numbers only show order within the same agent |
 | SUBMISSION_TYPE | N-CEN (original) or N-CEN/A (amendment) | 1,876 N-CEN, 80 N-CEN/A |
 | CIK | The fund company's SEC ID | Text with leading zeros, keep as text |
 | FILING_DATE | Date the filing was submitted | `14-FEB-2025` in the file, `2025-02-14` in ncen.db. All quarters: 2018-09-07 to 2026-09-29 |
@@ -98,8 +109,9 @@ INVESTMENT_COMPANY_TYPE values:
 | N-6 | Insurance separate accounts (UITs) behind variable life policies | 240 | No |
 | S-6 | Other unit investment trusts | 39 | No |
 
-Our market is N-1A, N-2 and N-3. N-4, N-6 and S-6 filings have no fund rows,
-and the insurance accounts mostly invest in funds that file their own N-CEN.
+Our market is N-1A, N-2 and N-3. N-4, N-6 and S-6 filings have no fund rows
+in any quarter (confirmed in Phase 4), and the insurance accounts mostly
+invest in funds that file their own N-CEN.
 
 **INVESTMENT_COMPANY_TYPE can be wrong.** Barings Global Short Duration High
 Yield Fund, a listed closed-end fund, filed as N-1A in 2023, 2024 and 2025.
@@ -115,9 +127,9 @@ series reported, by report year):
 
 Only 3 of these are covered by another filing from the same company for the
 same period, so the funds are genuinely missing from those years (0.5 to
-3.6% of funds by count, highest in 2024; assets unknown because there are no fund rows).
-Cause unknown. Example: ETF Series Solutions, 53 series, in 2025 Q1. Treat as
-a limitation.
+3.6% of funds by count, highest in 2024; assets unknown because there are no
+fund rows). Cause unknown. Example: ETF Series Solutions, 53 series, in
+2025 Q1. Treat as a limitation.
 
 ## FUND_REPORTED_INFO
 
@@ -161,8 +173,7 @@ return nothing. Use `IS NULL` or `COALESCE(flag, 'N')`.
 
 Net assets in 2025 Q1 by form: N-1A $17.6tn monthly plus $3.0tn daily,
 N-2 $0.20tn, N-3 $0.26tn monthly plus $0.01tn daily. No fund has a positive
-value in both asset columns. Total for report year 2024 (originals only,
-asset rule below): $38.7tn, including the double counting above.
+value in both asset columns.
 
 ## CUSTODIAN
 
@@ -175,14 +186,21 @@ foreign sub-custodians, one per country the fund invests in.
 |---|---|---|
 | FUND_ID | The fund this custodian belongs to | |
 | SOURCE | Which part of the form the row came from (`Part C` or `Part D`) | **To check in the readme** what Part D covers |
-| CUSTODIAN_NAME | Custodian's name as typed by the filer | Many spellings per bank (U.S. Bank has at least 5). One row is `N/A` |
-| CUSTODIAN_LEI | Legal Entity Identifier, 20 characters | `N/A` in 8,645 rows. Same LEI across a bank's spellings. Branches share the parent's LEI, subsidiaries have their own, so a bank group can have several |
+| CUSTODIAN_NAME | Custodian's name as typed by the filer | Many spellings per bank, often with stray spaces at either end (U.S. Bank has 37 spellings on its main LEI). One row is `N/A` |
+| CUSTODIAN_LEI | Legal Entity Identifier, 20 characters | `N/A` in 8,645 rows. **Can be wrong as well as missing**, see the custodian map below. Branches share the parent's LEI, subsidiaries have their own, so a bank group can have several |
 | STATE | US state | Empty in 77,894 rows, because most custodians are foreign |
 | COUNTRY | Two-letter country code | `NA` is Namibia (225 rows), not missing. `XX` means unknown |
 | IS_AFFILIATED | Y if the custodian belongs to the same group as the fund or its manager | Y/N. e.g. BNY for BNY's own funds |
 | IS_SUB_CUSTODIAN | Y if it holds assets on behalf of the main custodian | Y/N. 'N' does not mean main custodian (see custody types) |
 | CUSTODY_TYPE | The legal basis for the custody arrangement | Stored as text, e.g. `Bank - section 17(f)(1) (15 U.S.C. 80a-17(f)(1))`, not as a number |
 | OTHER_CUSTODIAN_DESC | Description when the custody type is Other | Filled in only 82 rows |
+
+**One custodian can be listed several times by the same fund.** Vanguard
+Growth Index Fund and Value Index Fund list BNY SA/NV once per European
+country (Netherlands, Germany, Belgium, France, Italy), each marked Bank and
+not a sub-custodian. Summing assets over custodian rows counts such a fund
+five or more times. Always reduce to distinct custodian groups per fund-year
+first.
 
 ## Custody types
 
@@ -235,9 +253,9 @@ funds use "series ID, otherwise CIK".
   JPMorgan and fund-count share against U.S. Bank.
 - **Distinct funds exceed originals in 2018 and 2025**, so some funds appear
   only in an amendment for those years. In other years some funds have two
-  originals in one report year (probably a change of year end).
+  originals in one report year (a change of year end, see the cleaning rules).
 
-## Quirks to handle in cleaning
+## Quirks to handle
 
 - **Missing values come in two forms:** empty fields, and placeholder text
   (`N/A` in LEI and name, `XX` in country). Load with
@@ -251,48 +269,181 @@ funds use "series ID, otherwise CIK".
 - **Two asset columns.** Use monthly if positive, otherwise daily if positive,
   otherwise treat as no assets. `COALESCE(daily, monthly)` would go wrong,
   because zeros aren't NULL.
+- **Net assets are averages over each fund's financial year**, not year-end
+  values, so totals lag the market by about half a year (assets rose in
+  report year 2022 even though markets fell). Funds with different year ends
+  average over different months.
 - **Fund type flags are 'Y' or empty**, while CUSTODIAN flags are Y/N.
 - **"Not a sub-custodian" isn't "main custodian".** Futures brokers and
   depositories are also marked N.
 - **Non-banks are typed as Bank**, e.g. Franklin Templeton Investor Services
   (a transfer agent), The Goldman Sachs Group, Charles Schwab, Empower Capital
-  Management.
-- **Funds with no or several main custodians.** Under the candidate rule
-  below: 96 funds have none (about $11bn, around 0.05% of assets), 6,499 have
-  one, 265 have two, 21 have three or more.
-- **Some fund families split custody between two banks**, e.g. T. Rowe Price
-  funds list JPMorgan and State Street (85 funds with that pair), and Capital
-  Group's four big funds above split two and two between State Street and
-  JPMorgan.
-- **LEIs can be wrong.** "US Bank" appears with LEI N1GZ7BBF3NP8GI976H15 as
-  well as U.S. Bank's usual 6BYL5QZYBDK8S7L73M02. Check on GLEIF.
+  Management, Interactive Brokers, and two funds that list themselves
+  (Fundrise, Daxor).
+- **LEIs can be wrong, not just missing.** Checked on GLEIF in Phase 4:
+  NatWest Markets' and the Deutsche Bundesbank's LEIs appear next to "The Bank
+  of New York Mellon SA/NV"; BNY's LEI appears with O and 0 swapped
+  (`HPFHU00Q28E4NONFVK49`, no GLEIF record); a fund family listing BNY and
+  BBH has their LEIs swapped; State Street's name appears with U.S. Bank's
+  LEI; JPMorgan Chase Bank's name appears with J.P. Morgan Securities' LEI.
 - **Double counting:** funds of funds (about $1.1tn) and master-feeder funds
   (about $0.48tn), together roughly 9% of monthly assets.
 - **Closed-end funds have no series ID.** Use the CIK instead.
 - **Filings missing from the data:** schema 3.1 filings, about $0.8tn of 2025
   assets (see coverage above), plus a few hundred funds a year in filings
   with no fund rows.
-- **15 closed-end funds** have no custodians and no net assets.
 
-## Candidate rules for Phase 4 (not final)
+## Cleaned tables (Phase 4)
+
+### clean_filings
+
+Built by `sql/01_clean_filings.sql`. Checks in `sql/00_dedupe_checks.sql`.
+
+**One row is:** one fund in one report year. 103,742 rows (all report years
+2018 to 2026). Unique index on `(fund_key, report_year)`, index on `FUND_ID`.
+
+| Column | Meaning |
+|---|---|
+| fund_key | `COALESCE(SERIES_ID, CIK)`: the fund's ID across years |
+| report_year | Year of REPORT_ENDING_PERIOD, as text (`'2024'`) |
+| SERIES_ID, CIK, FUND_ID, ACCESSION_NUMBER | IDs of the filing that was kept. FUND_ID joins to CUSTODIAN |
+| SUBMISSION_TYPE, FILING_DATE, REPORT_ENDING_PERIOD | Details of the filing that was kept |
+| REGISTRANT_NAME, INVESTMENT_COMPANY_TYPE | From REGISTRANT |
+| FUND_NAME | From FUND_REPORTED_INFO |
+| net_assets | Monthly average if positive, else daily average if positive, else NULL |
+| IS_ETF, IS_INDEX, IS_MONEY_MARKET, IS_FUND_OF_FUND, IS_MASTER_FEEDER, IS_INTERVAL, IS_TARGET_DATE, IS_MULTI_INVERSE_INDEX | Fund type flags, 'Y' or NULL |
+| HAS_CUSTODIAN_HIRED_FIRED_MI | Custodian hired/fired flag, Y/N |
+
+| Report year | Funds | No assets | Net assets ($tn) | Kept rows that are amendments |
+|---|---|---|---|---|
+| 2018 | 10,098 | 79 | 21.96 | 3,698 |
+| 2019 | 12,794 | 51 | 26.49 | 2,073 |
+| 2020 | 12,454 | 54 | 29.11 | 1,241 |
+| 2021 | 12,604 | 51 | 34.64 | 1,039 |
+| 2022 | 12,882 | 29 | 35.12 | 1,161 |
+| 2023 | 12,902 | 35 | 34.04 | 1,409 |
+| 2024 | 13,037 | 39 | 38.66 | 1,240 |
+| 2025 | 12,834 | 34 | 42.12 | 803 |
+| 2026 | 4,137 | 15 | 14.47 | 136 |
+
+Funds per year match the Phase 3 distinct-fund counts exactly. The asset
+totals include the double counting above.
+
+### custodian_lei_rules, custodian_name_rules, custodian_map
+
+Built by `sql/02_custodian_map.sql`. Checks in
+`sql/00_custodian_map_checks.sql`.
+
+- **custodian_lei_rules:** 14 LEIs, each verified on GLEIF (Dec 2026), with
+  group, category and GLEIF legal name. The eight main banks (State Street,
+  BNY, JPMorgan Chase Bank, U.S. Bank, BBH, Northern Trust, Citibank, UMB
+  Bank), plus BNY SA/NV (`MMYX0N4ZEZ13Z4XCG897`), BNY Mellon Corporation,
+  BNY Mellon N.A., U.S. Bancorp, UMB Financial Corporation and J.P. Morgan
+  Securities (non-bank).
+- **custodian_name_rules:** `LIKE` patterns on `UPPER(TRIM(name))` with a
+  priority. Non-banks and exceptions (priority 10 and 15) are checked before
+  the bank groups (priority 20). Patterns are kept specific: `'%JPMORGAN%'`,
+  not `'%MORGAN%'` (Morgan Stanley); `'%CITIBANK%'`, not `'%CITI%'`.
+- **custodian_map:** one row per distinct raw (CUSTODIAN_NAME, CUSTODIAN_LEI)
+  pair that can be a main custodian (545 pairs). Columns: `raw_name`,
+  `raw_lei`, `name_clean`, `lei_group`, `lei_category`, `name_group`,
+  `name_category`, `custodian_group`, `category` (`bank` or `non-bank`),
+  `match_method` (`name`, `lei` or `unmapped`), `lei_conflict` (1 if LEI and
+  name point to different groups or categories). Unique index on
+  `(raw_name, raw_lei)`.
+
+Groups: BNY, State Street, JPMorgan, Citi, BBH, Northern Trust, U.S. Bank,
+UMB, Other.
+
+**The name decides, the LEI is the fallback.** Where both matched a rule but
+disagreed (8 pairs), the name was right every time, and the wrong LEIs above
+show why. Pairs: 398 by name, 12 by LEI only, 135 unmapped. Unmapped pairs
+go to Other / bank: small banks (Huntington, MUFG Union Bank, Fifth Third,
+Wells Fargo, Boston Trust) and a couple of brokers (Wedbush, Weeden) that
+stay labelled bank. Unmapped is about $1.7tn of $240tn (0.7%) for 2019 to
+2025.
+
+### custodian_overrides, primary_custodians
+
+Built by `sql/03_primary_custodians.sql`. Checks in
+`sql/00_primary_custodian_checks.sql`.
+
+**primary_custodians, one row is:** one custodian group assigned to one fund
+in one report year, with a weight. Weights for a fund-year add up to 1.
+Unique index on `(fund_key, report_year, custodian_group)`. Covers all
+103,742 fund-years.
+
+| Column | Meaning |
+|---|---|
+| fund_key, report_year | Join to clean_filings |
+| custodian_group | Assigned group, or `None identified` |
+| weight | Share of the fund given to this group (1, 0.5, 0.33...) |
+| assign_rule | Which rule assigned it (see below) |
+| custodian_set | All groups assigned to the fund-year, alphabetical, e.g. `JPMorgan + State Street`. For detecting switches |
+
+Market share:
+- by fund count: `SUM(weight)`
+- by assets: `SUM(weight * net_assets)`, joining clean_filings on
+  `fund_key` and `report_year`
+
+**Rules**, from main custodian candidates (`IS_SUB_CUSTODIAN = 'N'` and
+custody type Bank or Self), mapped to groups, counted once per group:
+
+| assign_rule | When | Fund-years 2019-2025 | Assets ($tn) |
+|---|---|---|---|
+| single | Exactly one group, a bank | 84,857 | 229.04 |
+| equal_split | Two or more bank groups: each gets 1/n | 1,939 | 5.44 |
+| override | The family's own documents name a primary custodian | 59 | 2.62 |
+| bank_preferred | One bank group plus non-banks: the bank gets it all | 1,129 | 1.98 |
+| none | No candidate at all: `None identified` | 1,329 | 0.87 |
+| non_bank_only | Only non-banks listed: split equally | 194 | 0.23 |
+| **Total** | | **89,507** | **240.18** |
+
+- **Why an equal split:** N-CEN lists a fund's custodians but not how its
+  assets are divided between them. The two big pairs are BNY + JPMorgan
+  ($3.6tn of fund-years, mostly money market funds) and JPMorgan + State
+  Street ($2.5tn, mostly T. Rowe Price).
+- **custodian_overrides** has one row: BlackRock Liquidity Funds (CIK
+  0000097098) goes to JPMorgan. Its June 2017 SAI supplement says JPMorgan
+  holds and settles all fund assets and BNY holds certain cash assets only
+  (https://www.sec.gov/Archives/edgar/data/0000097098/000119312517201572/d409584d497.htm).
+  Assumed unchanged for 2019 to 2025; a later SAI wasn't checked. A 2013
+  filing called BNY "the Custodian", so these funds probably moved from BNY
+  to JPMorgan before our data starts.
+- **Checked and not overridden:** Vanguard CMT Funds (its SAI names BNY and
+  JPMorgan as joint custodians and possible repo custodians, no primary) and
+  Fidelity Hereford Street Trust (custody agreements with both banks,
+  differing by fund). They keep the equal split.
+
+## Cleaning rules (Phase 4, final)
 
 - **Fund ID:** `COALESCE(SERIES_ID, CIK)`.
 - **Report year:** year of REPORT_ENDING_PERIOD. Analysis years 2019 to 2025;
-  2018 shown at most with a caveat, 2026 left out.
-- **One filing per fund per report year:** keep the latest by FILING_DATE.
-  Must also handle funds that appear only in an amendment, and funds with two
-  report periods in one year.
-- **2025 gap:** options are to end the trend at 2024, to show 2025 as
-  provisional, or to carry forward each missing fund's 2024 custodian and
-  assets, flagged as estimated, and show results with and without them.
-- **Main custodian:** `IS_SUB_CUSTODIAN = 'N'` and custody type Bank or Self.
-  Still needed: a rule for funds with none (group as "no main custodian
-  identified") and for funds with two or more (prefer real banks over
-  non-banks, then decide how to split two-bank funds).
-- **Net assets:** monthly if positive, else daily if positive.
-- **Custodian groups:** map by LEI first (a list of LEIs per bank group), then
-  by cleaned-up name where the LEI is `N/A`, then review what's left.
+  2018 shown at most with a caveat, 2026 left out. 2025 is provisional
+  because of the missing schema 3.1 filings.
+- **One filing per fund per report year**, chosen in this order: latest
+  REPORT_ENDING_PERIOD in the year, then latest FILING_DATE, then N-CEN/A
+  before N-CEN, then highest ACCESSION_NUMBER. Measured first: 87.6% of
+  fund-years had one row, 12.1% had amendments only, 0.3% (311) had two
+  period ends (mostly year-end changes, e.g. whole closed-end families moving
+  together). Known side effect: S000000378 keeps a mistyped 30 Apr 2020 row
+  (its real year end is 31 Mar); same fund, no effect on shares.
+- **Net assets:** monthly if positive, else daily if positive, else NULL.
+- **Main custodian candidates:** `IS_SUB_CUSTODIAN = 'N'` and custody type
+  Bank or Self.
+- **Custodian groups:** name rules first, verified LEIs as fallback, then
+  Other / bank. Every LEI relied on was checked on GLEIF.
+- **Several candidates:** reduce to distinct groups, prefer banks over
+  non-banks, apply sourced overrides, otherwise split equally between banks.
+
+## Still open
+
+- **2025 gap:** show 2025 as provisional, end the trend at 2024, or carry
+  forward each missing fund's 2024 custodian and assets (flagged as estimated)
+  and show results with and without them. To decide in Phase 5.
 - **Double counting:** keep funds of funds and feeders in the fund-count
-  share, consider excluding them from the asset share.
+  share; decide in Phase 5 whether to exclude them from the asset share.
 - **Switching cross-check:** use HAS_CUSTODIAN_HIRED_FIRED_MI only. It is a
   weak check, since it probably includes sub-custodian changes.
+- **Readme checks:** what MI and CE mean in the hired/fired columns, and what
+  CUSTODIAN.SOURCE `Part D` covers.
