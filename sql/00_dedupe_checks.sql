@@ -161,3 +161,63 @@ SELECT types, n_rows, COUNT(*) AS n_groups
 FROM same_day
 GROUP BY types, n_rows
 ORDER BY n_groups DESC;
+
+WITH fund_rows AS (
+    SELECT
+        COALESCE(f.SERIES_ID, s.CIK)              AS fund_key,
+        strftime('%Y', s.REPORT_ENDING_PERIOD)    AS report_year,
+        s.REPORT_ENDING_PERIOD,
+        s.FILING_DATE,
+        s.SUBMISSION_TYPE,
+        f.ACCESSION_NUMBER,
+        f.FUND_ID
+    FROM FUND_REPORTED_INFO f
+    JOIN SUBMISSION s ON s.ACCESSION_NUMBER = f.ACCESSION_NUMBER
+),
+ranked AS (
+    SELECT
+        fund_rows.*,
+        ROW_NUMBER() OVER (
+            PARTITION BY fund_key, report_year
+            ORDER BY
+                REPORT_ENDING_PERIOD DESC,
+                FILING_DATE DESC,
+                CASE WHEN SUBMISSION_TYPE = 'N-CEN/A' THEN 0 ELSE 1 END ASC,
+                ACCESSION_NUMBER DESC
+        ) AS rn
+    FROM fund_rows
+)
+SELECT COUNT(*) AS kept_rows
+FROM ranked
+WHERE rn = 1;
+
+WITH fund_rows AS (
+    SELECT
+        COALESCE(f.SERIES_ID, s.CIK)              AS fund_key,
+        strftime('%Y', s.REPORT_ENDING_PERIOD)    AS report_year,
+        s.REPORT_ENDING_PERIOD,
+        s.FILING_DATE,
+        s.SUBMISSION_TYPE,
+        f.ACCESSION_NUMBER,
+        f.FUND_ID
+    FROM FUND_REPORTED_INFO f
+    JOIN SUBMISSION s ON s.ACCESSION_NUMBER = f.ACCESSION_NUMBER
+),
+ranked AS (
+    SELECT
+        fund_rows.*,
+        ROW_NUMBER() OVER (
+            PARTITION BY fund_key, report_year
+            ORDER BY
+                REPORT_ENDING_PERIOD DESC,
+                FILING_DATE DESC,
+                CASE WHEN SUBMISSION_TYPE = 'N-CEN/A' THEN 0 ELSE 1 END ASC,
+                ACCESSION_NUMBER DESC
+        ) AS rn
+    FROM fund_rows
+)
+SELECT fund_key, report_year, REPORT_ENDING_PERIOD, FILING_DATE,
+       SUBMISSION_TYPE, ACCESSION_NUMBER, rn
+FROM ranked
+WHERE fund_key IN ('S000081510', 'S000000378')
+ORDER BY fund_key, report_year, rn;
