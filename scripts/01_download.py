@@ -60,8 +60,7 @@ def download(url, dest):
     with requests.get(url, headers=HEADERS, timeout=120, stream=True) as resp:
         resp.raise_for_status()
         with open(tmp, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=1024 * 1024):
-                f.write(chunk)
+            f.writelines(resp.iter_content(chunk_size=1024 * 1024))
     tmp.replace(dest)
     print(f"  downloaded {dest.name} ({dest.stat().st_size / 1e6:.1f} MB)")
     return True
