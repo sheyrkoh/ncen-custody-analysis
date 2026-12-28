@@ -1,6 +1,8 @@
 # US fund custody market share from SEC Form N-CEN data
 
-**Status: in progress.** The data is downloaded, loaded into SQLite and checked (phases 0 to 3). Cleaning is next. There are no market share results yet.
+[![tests](https://github.com/sheyrkoh/ncen-custody-analysis/actions/workflows/tests.yml/badge.svg)](https://github.com/sheyrkoh/ncen-custody-analysis/actions/workflows/tests.yml)
+
+**Status: in progress.** The data is downloaded, loaded into SQLite, checked and cleaned (phases 0 to 4), giving 103,742 fund-years, each with its main custodian where the filing names one. The market share analysis is next, so there are no results yet.
 
 ## What this project asks
 
@@ -32,13 +34,13 @@ SUBMISSION and REGISTRANT link one to one on ACCESSION_NUMBER, each filing cover
 
 ## What I've learned about the data so far
 
-**Finding a fund's main custodian isn't a simple filter.** Funds list every custodian involved in holding their assets. Most rows are foreign sub-custodians, one for each country the fund invests in, which is why there are about 13 custodian rows per fund. Depositories and futures brokers are listed too, and many of them are marked "not a sub-custodian", so that flag alone doesn't identify the main custodian. The draft rule is: not a sub-custodian, and custody type "Bank" (section 17(f)(1)) or "Self" (rule 17f-2). The Self type matters because BNY lists itself that way for its own funds, so filtering on Bank alone would quietly drop BNY's affiliated funds. In 2025 Q1 the rule finds exactly one candidate for 94% of funds, and the funds where it finds none hold about 0.05% of assets.
+**Finding a fund's main custodian isn't a simple filter.** Funds list every custodian involved in holding their assets. Most rows are foreign sub-custodians, one for each country the fund invests in, which is why there are about 13 custodian rows per fund. Depositories and futures brokers are listed too, and many of them are marked "not a sub-custodian", so that flag alone doesn't identify the main custodian. The rule is: not a sub-custodian, and custody type "Bank" (section 17(f)(1)) or "Self" (rule 17f-2). The Self type matters because BNY lists itself that way for its own funds, so filtering on Bank alone would quietly drop them. For 2019 to 2025, 1.5% of fund-years (0.4% of assets) have no custodian that fits the rule. They are kept and labelled "None identified".
 
-**Some funds list two main custodians.** Some are genuine splits between two banks, such as T. Rowe Price funds listing both JPMorgan and State Street. Others are non-banks recorded as banks, such as a transfer agent or a broker. Both need a rule, and the two-bank splits are large enough by assets to affect the results.
+**Some funds list more than one main custodian.** Some are genuine splits between banks, such as T. Rowe Price funds listing both JPMorgan and State Street. The form doesn't say how the assets are divided, so each bank gets an equal share of the fund. This applies to about 2% of fund-years and of assets. Others list a bank alongside a non-bank, such as a transfer agent or a broker, and there the bank gets the whole fund. One fund family, BlackRock Liquidity Funds, is assigned to JPMorgan because its own documents name JPMorgan as the main custodian.
 
-**Bank names are messy, but LEIs mostly aren't.** State Street appears under 7 spellings and BNY under 5, but each uses a single Legal Entity Identifier across them. Custodians will be mapped to bank groups by LEI first, with a cleaned-up name as the fallback where the LEI is "N/A".
+**Bank names are messy, and LEIs can be wrong.** In 2025 Q1 alone, State Street appears under 7 spellings and BNY under 5. The first plan was to match banks on their Legal Entity Identifier (LEI), with the name as a fallback. But some filings give the wrong LEI, for example Deutsche Bundesbank's next to a BNY name. In the 8 cases where the name and LEI pointed to different groups, the name was right every time. So names are matched first, and an LEI is only used when the name matches nothing. Custodians matching neither hold about 0.7% of assets and are grouped as Other.
 
-**Amendments repeat whole filings.** An N-CEN/A repeats the original, and can arrive in a later quarter, so duplicates have to be removed across all quarters to get one filing per fund per year.
+**Amendments repeat whole filings.** An N-CEN/A repeats the original, and can arrive in a later quarter, so duplicates are removed across all quarters. That takes 118,097 fund rows down to 103,742, one per fund per report year, keeping the latest version.
 
 **Not every year is complete.**
 
@@ -61,10 +63,14 @@ SUBMISSION and REGISTRANT link one to one on ACCESSION_NUMBER, each filing cover
 | 1. Explore | Profile one quarter (2025 Q1) in pandas and SQL, write the data dictionary | Done |
 | 2. Download | `scripts/01_download.py` downloads and extracts every quarter | Done |
 | 3. Load and check | `scripts/02_load.py` loads all quarters into SQLite; `sql/00_load_checks.sql` checks keys, nulls, coverage and gaps | Done |
-| 4. Clean | One row per fund per year with its main custodian group and net assets | Next |
-| 5. Analyse in SQL | Market share, rankings, concentration (top 4 share and HHI), switching, segments | |
+| 4. Clean | `sql/01` to `sql/03` keep one filing per fund per year, map custodian names to bank groups and assign each fund its main custodian | Done |
+| 5. Analyse in SQL | Market share, rankings, concentration (top 4 share and HHI), switching, segments | Next |
 | 6. Charts | Run the SQL from a notebook and chart the results | |
 | 7. Write-up | Findings and limitations in this README | |
+
+## Tests
+
+Every push to `main` runs a linter (`ruff`) and 12 tests (`pytest`) on GitHub Actions. Eight of them put made-up filings into a temporary database, run the real SQL files on it and check which custodian comes out, for example that a fund with two banks is split equally and that BNY's own funds are kept. The other four check date conversion and missing values in `scripts/02_load.py`. None of them need the full database.
 
 ## Known limitations so far
 
@@ -73,12 +79,15 @@ SUBMISSION and REGISTRANT link one to one on ACCESSION_NUMBER, each filing cover
 - A small number of filings list funds but contain no fund data, between 0.5% and 3.6% of funds a year. The cause is unknown.
 - Funds have different financial year ends. "Report year 2024" means funds whose year ended in 2024, so the years don't line up exactly with calendar years.
 - Funds of funds and master-feeder structures count some assets twice, roughly 9% of assets in 2025 Q1.
+- The equal split between two banks is an assumption, because the form doesn't give the real one.
+- The BlackRock Liquidity Funds assignment relies on a 2017 document and is assumed not to have changed since.
 - Only US registered funds are covered.
 
 ## Repo layout
 
 ```
 ncen-custody-analysis/
+  .github/workflows/tests.yml  # runs the linter and tests on every push
   data/                      # not in the repo (see .gitignore)
     raw/zips/                # downloaded zips
     raw/<quarter>/           # extracted files, e.g. raw/2025q1/
@@ -89,11 +98,20 @@ ncen-custody-analysis/
   sql/
     00_explore_2025q1.sql    # phase 1 exploration, with results in comments
     00_load_checks.sql       # phase 3 checks across all quarters
+    00_dedupe_checks.sql     # checks behind 01
+    00_custodian_map_checks.sql      # checks behind 02
+    00_primary_custodian_checks.sql  # checks behind 03
+    01_clean_filings.sql     # one filing per fund per report year
+    02_custodian_map.sql     # custodian names and LEIs to bank groups
+    03_primary_custodians.sql  # main custodian for each fund and year
+  tests/
+    test_load.py             # date conversion and missing values
+    test_main_custodian.py   # the custodian rules, run on made-up filings
   notebooks/
     01_explore.ipynb         # first look at 2025 Q1 in pandas
     02_load_checks.ipynb     # column headers and types across quarters
   notes/
-    data_dictionary.md       # tables, columns, quirks and candidate rules
+    data_dictionary.md       # tables, columns, quirks and cleaning rules
   figures/                   # charts (to come)
 ```
 
@@ -118,4 +136,20 @@ python scripts/02_load.py       # builds data/ncen.db in under a minute
 
 On macOS or Linux, use `source .venv/bin/activate` and `export SEC_USER_AGENT="Your Name your.email@example.com"` instead.
 
-The download script currently extracts every table in each zip, about 3.6 GB in total. Only the four tables above are used (about 0.3 GB), so the rest can be deleted, since the zips are kept. After loading, the queries in `sql/` can be run in DB Browser for SQLite or any SQLite client.
+The download script currently extracts every table in each zip, about 3.6 GB in total. Only the four tables above are used (about 0.3 GB), so the rest can be deleted, since the zips are kept.
+
+After loading, open `data/ncen.db` in DB Browser for SQLite (or any SQLite client) and run these in order:
+
+1. `sql/01_clean_filings.sql`
+2. `sql/02_custodian_map.sql`
+3. `sql/03_primary_custodians.sql`
+
+The files starting `00_` are checks and exploration, and aren't needed to build the tables.
+
+To run the tests:
+
+```powershell
+pip install pytest ruff
+ruff check scripts tests
+pytest -v
+```
